@@ -23,8 +23,28 @@ jobs:
   release:
     name: Handle release 🦋
     runs-on: ubuntu-latest
+    env:
+      # Published by infra (Omni Release App, src/lib/infra/ciGitHubApps.ts)
+      RELEASE_APP_CLIENT_ID: ${{ secrets.RELEASE_APP_CLIENT_ID }}
     steps:
+      # An App token rather than the default Actions token, so the version pull
+      # request's checks run: pull request workflows the Actions token triggers
+      # wait for a manual approval. Falls back to the Actions token without the
+      # App secrets. Inline rather than the shared release workflow in
+      # omnidotdev/.github: later steps in this job publish the same version to
+      # crates.io and Manifold from this checkout
+      - name: Mint a release token
+        id: release-token
+        if: env.RELEASE_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
       - uses: actions/checkout@v6
+        with:
+          token: ${{ steps.release-token.outputs.token || secrets.GITHUB_TOKEN }}
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -47,6 +67,7 @@ jobs:
         id: changesets
         uses: changesets/action@v2
         with:
+          github-token: ${{ steps.release-token.outputs.token || secrets.GITHUB_TOKEN }}
           # odk needs an explicit version-script (not the default `changeset
           # version`) so the crate and Python versions sync from the npm bump
           version-script: bun run version
@@ -54,7 +75,7 @@ jobs:
           pr-title: "feature(release): version packages"
           commit-message: "ci(changesets): version packages"
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ steps.release-token.outputs.token || secrets.GITHUB_TOKEN }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           # npm provenance requires a public source repository; while the repo is
           # private it fails with E422. Gate it on NPM_PROVENANCE and set that
